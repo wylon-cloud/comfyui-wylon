@@ -2,6 +2,14 @@
 
 [简体中文](CHANGELOG.zh-CN.md)
 
+## 0.3.3
+
+- Adds MiniMax H3-Image-Biren text-to-image workflows and makes Qwen-Image-2.1 the default. Retired Qwen-Image-2512 tasks remain retrievable by ID. Select a new model and size in older graphs.
+- Forwards Qwen-Image-2.1 seeds including 0 on synchronous requests. Use `-1` to omit the seed. Removes image negative prompts; clear or disconnect the old input before importing a workflow that uses it.
+- Ref2VA now counts every image in a batch toward the 12-reference total before encoding. H3 and Ref2VA enforce 30 MB per PNG, 15 MB per WAV and a 64 MiB JSON request limit including Base64.
+- Task queries back off on HTTP 429 and honor `Retry-After` within the polling budget. Generation requests still run only once.
+- Error messages distinguish rate and concurrency limits and show the provider’s error code and affected input when available.
+
 ## 0.3.2
 
 - Rejects provider-result and redirect asset URLs containing the active API key before downloading, checking the raw URL, canonical request URL and bounded repeated percent decoding. Ordinary public signed asset URLs remain supported.

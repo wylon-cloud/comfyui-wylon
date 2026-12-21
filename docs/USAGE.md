@@ -51,7 +51,7 @@ These are placeholders, not actual credentials. The examples above work in runti
 
 ## Models and media
 
-- **Wylon Generate Image** (`WylonGenerateImage`): `Qwen/Qwen-Image-2512` or `Qwen/Qwen-Image-2.1`; `IMAGE`, `task_id`, `file_path` outputs. Always uses synchronous `POST /v1/images/generations`. Its only controls are model, prompt, size and negative prompt. It returns the finished image with an empty compatibility `task_id`; there is no mode, seed or seed-policy control and no new asynchronous image task.
+- **Wylon Generate Image** (`WylonGenerateImage`): choose `Qwen/Qwen-Image-2.1` (default) or `MiniMaxAI/MiniMax-H3-Image-Biren`. Synchronous `POST /v1/images/generations` returns the finished `IMAGE` and `file_path`. No asynchronous task is created; the compatibility `task_id` stays empty.
 - **Wylon H3 Video** (`WylonH3Video`): fixed to `MiniMaxAI/MiniMax-H3`. **Wylon Ref2VA Video** (`WylonRef2VAVideo`): fixed to `MiniMaxAI/MiniMax-H3-Ref2VA`. Neither has a model selector; both output `VIDEO`, `task_id`, `file_path`.
 - **Wylon Get Image Task Result** (`WylonResumeImageTask`) and **Wylon Get Video Task Result** (`WylonResumeVideoTask`): use GET to query/download an existing matching task ID without creating, restarting or canceling cloud tasks. They can run independently or connect native media outputs to downstream nodes. Image retrieval supports historical asynchronous image tasks; the current Generate Image node does not create them.
 
@@ -64,15 +64,20 @@ Video output is native VIDEO backed by the downloaded MP4 and retains its soundt
 Current constraints:
 
 - Video generation: integer 5–15 seconds, 768p. Ratios: 21:9, 16:9, 4:3, 1:1, 3:4, 9:16. `server_default` omits ratio; `adaptive` also omits ratio but is accepted only for H3 with a first/last frame.
-- Ref2VA: up to 9 images, 3 video clips, 3 audio clips. Native image batches count toward the image limit.
-- Reference images: each dimension 300–5760 pixels, aspect ratio 0.4–2.5, Wylon documents 30 MB per image; the plugin also enforces a 30 MiB encoded-data cap. Native tensors are encoded as PNG; each first/last-frame input accepts exactly one image.
-- Reference audio: 2–15 seconds per clip, Wylon documents 15 MB per clip; the plugin also enforces a 15 MiB encoded-WAV cap. Total duration is at most 15 seconds. Native AUDIO is encoded as PCM WAV.
+- Ref2VA: up to **12 references total**, with at most 9 images, 3 videos and 3 audio clips. Each image in a batch counts separately. With 9 images and 3 videos, remove one reference before adding audio.
+- Reference images: each dimension 300–5760 pixels, aspect ratio 0.4–2.5, up to 30 MB (30,000,000 bytes) per encoded PNG. Each H3 first/last-frame input accepts one image.
+- Reference audio: 2–15 seconds per clip, up to 15 seconds total and 15 MB (15,000,000 bytes) per encoded PCM WAV. Wylon counts each video soundtrack it uses toward the three audio references. A video still counts only once toward the 12-file total.
+- Request size: the full UTF-8 JSON body, including prompts, URLs and Base64-encoded PNG and WAV data, must fit in 64 MiB (67,108,864 bytes). If it is too large, reduce the resolution or number of images, or shorten the audio.
 - Output downloads: the plugin enforces a 64 MiB cap per image and a 1 GiB cap per video, separate from the reference-input limits. Retrying or resuming the same oversized result does not bypass these caps.
 - Reference video: API constraint 2–15 seconds per clip, up to 50 MB each and 15 seconds total. Remote formats, frame rates, duration and file size are validated by Wylon; the plugin validates the URL, not every remote media attribute.
 
 Reference video requires public HTTPS reachable by Wylon, without embedded credentials or fragments. No automatic upload is included. Local MP4 files, Base64 video, localhost, LAN/private addresses and expiring URLs that lapse before Wylon fetches them will fail. This also applies when an optional ComfyTV workflow supplies the URL.
 
-Image size presets depend on the selected model; `server_default` omits size. Qwen-Image-2512 offers 1328×1328, 1664×928, 928×1664, 1104×1472 and 1584×1056. Qwen-Image-2.1 offers 1536×2752, 1696×2528, 1792×2400, 2048×2048, 2400×1792, 2528×1696 and 2752×1536. V1 produces one image per request. Video seed `-1` omits seed; nonnegative video seeds within the supported API range are forwarded. A model determines whether and how seed affects its output. `control_after_generate` changes only the local video seed for the next run and is never sent to Wylon. Negative prompts are forwarded without promising a particular visual effect.
+- **Qwen-Image-2.1:** `server_default` omits size. Presets are 1536×2752, 1696×2528, 1792×2400, 2048×2048, 2400×1792, 2528×1696 and 2752×1536. Seed `-1` omits the field. Integers from `0` to `4294967295` are sent unchanged.
+- **MiniMax H3-Image-Biren:** Sends only model and prompt. Selecting this model resets size to `server_default` and seed to `-1`. Disconnect any size or seed inputs.
+- **Video:** Seed `-1` omits the field. Both video nodes accept negative prompts. `control_after_generate` changes the next video seed locally and is never sent to Wylon. A fixed seed does not guarantee identical output.
+
+**Opening an older graph:** If the H3 image model is marked **Reselect model**, select `MiniMaxAI/MiniMax-H3-Image-Biren` and save the graph. Qwen-Image-2512 is retired. Select a new model and size manually. Existing asynchronous tasks can still be retrieved by ID. Image nodes no longer accept negative prompts. If your old node has a value or link for `negative_prompt`, clear or disconnect it in the previous version and save a copy before importing.
 
 Nodes do not expose free-form JSON parameters. Only the implemented controls above are available; other documented service parameters are not forwarded through a catch-all field.
 
@@ -85,7 +90,8 @@ For video or an existing historical asynchronous image task, after interrupted w
 - **Nodes/menu absent:** check the server startup import error, exact folder nesting, dependency interpreter and supported host baseline. Restart the server and refresh the page after installation/update.
 - **Key missing/invalid:** check the panel's effective source; a session or saved local key overrides an environment key. Connection success only verifies the model-list request.
 - **Cannot save/delete key:** verify the host service account can access the actual user directory; do not loosen permissions for other users as a workaround.
-- **HTTP 429:** check account rate/concurrency limits and existing tasks. Let the relevant limit clear before deciding to submit again.
+- **HTTP 400 or input failure:** check the error code and field path when available. For example, `content[1]` is the first media item after the prompt. Ref2VA sends images, then videos, then audio.
+- **HTTP 429:** slow down for a rate limit; wait for running tasks to finish for a concurrency limit. Each status query retries at most twice, following `Retry-After` or waiting about 2 then 4 seconds. If the requested delay exceeds 60 seconds or the remaining polling time, use the existing task ID later.
 - **Model/reference validation:** use the H3 node for frame roles or the Ref2VA node for reference media. Verify counts, audio length and the public video URL; do not relabel local file paths as URLs.
 - **Expired/failed task:** inspect the reported Wylon status. Download successful results promptly; querying cannot restore an expired asset. If you manually request new generation, it is a new potentially paid task.
 - **Codec/download error:** verify disk space, network reachability and PyAV in the actual host environment. Preserve the task ID; for a transient failure, try the matching Get Task Result node with the correct account while the result remains available. If the error reports the output download limit (64 MiB per image / 1 GiB per video), retrying or resuming will not bypass it. Querying cannot restore an expired result; manually requesting another generation is a new potentially paid request.
@@ -103,7 +109,7 @@ Uninstall by stopping ComfyUI, removing only `custom_nodes/ComfyUI-Wylon`, and r
 
 ## API references
 
-[Image generation guide](https://portal.wylon.cn/zh/docs-generation-images.html) · [Video generation guide](https://portal.wylon.cn/zh/docs-generation-videos.html)
+[Image generation guide](https://wylon.cn/zh/api/image-generations) · [Video generation guide](https://portal.wylon.cn/zh/docs-generation-videos.html)
 
 The shipped capability file describes the implemented contract. Wylon can change model/account capabilities; consult its current documentation for service-side behavior.
 

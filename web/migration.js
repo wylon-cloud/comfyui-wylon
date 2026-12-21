@@ -21,31 +21,69 @@ function checkNamed(node, names, values) {
         return; const named = node.widgets_values_named; if (named && Object.hasOwn(named, name) && named[name] !== values[index])
         fail(node, `conflicting saved widget values (${name})`); });
 }
+const negativePromptError = 'Clear or disconnect negative_prompt in the original image workflow, then reopen it. / 请在原工作流中清空或断开图片的负向提示词后重新打开。';
+export const retiredImageModel = 'Qwen/Qwen-Image-2512';
+export const legacyH3ImageModel = 'MiniMaxAI/MiniMax-H3-Image';
+const missingModelError = 'Choose an image model before importing. / 请选择生图模型后再导入。';
+function checkSeed(node, seed) {
+    if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < -1 || seed > 4294967295)
+        fail(node, 'Image seed must be an integer from -1 to 4294967295. / 图片种子必须是 -1 至 4294967295 的整数。');
+}
 function imageWidgets(node) {
     const named = node.widgets_values_named;
     let values = node.widgets_values;
+    if (named && values?.length === 0)
+        values = undefined;
     if (values?.at(-1) === null && (values.length === 5 || values.length === 9))
         values = values.slice(0, -1);
     const legacy = values?.length === 8;
     if (values && values.length !== 4 && !legacy)
         fail(node, 'unsupported saved image widget layout');
-    const removed = { ...(legacy ? { mode: values[3], seed: values[5], extra_parameters: values[7] } : {}), ...named };
-    if (Object.hasOwn(removed, 'seed') && removed.seed !== -1)
-        fail(node, 'image seed was removed; only the old default -1 can be migrated. / 图片已移除 seed，仅可迁移旧默认值 -1。');
-    if (Object.hasOwn(removed, 'mode') && !['sync', 'async'].includes(String(removed.mode)))
-        fail(node, 'unsupported removed image mode');
-    if (legacy)
+    // 0.2: eight fields. 0.3.0–0.3.2: the fourth field was a STRING, never a seed.
+    const oldNegative = values?.length === 4 && typeof values[3] === 'string';
+    let seed = named?.seed;
+    if (values && legacy) {
+        checkNamed(node, ['model', 'prompt', 'size', 'mode', 'negative_prompt', 'seed', 'control_after_generate', 'extra_parameters'], values);
+        if (values[3] !== 'sync' && values[3] !== 'async')
+            fail(node, 'unsupported removed image mode');
+        if (values[4] !== '')
+            fail(node, negativePromptError);
         emptyExtra(node, values[7]);
+        seed = values[5];
+    }
+    else if (values) {
+        checkNamed(node, ['model', 'prompt', 'size', oldNegative ? 'negative_prompt' : 'seed'], values);
+        if (oldNegative && values[3] !== '')
+            fail(node, negativePromptError);
+        if (oldNegative && seed !== undefined && seed !== -1)
+            fail(node, 'conflicting saved widget values (seed)');
+        seed = oldNegative ? -1 : values[3];
+    }
+    if (named?.mode !== undefined && named.mode !== 'sync' && named.mode !== 'async')
+        fail(node, 'unsupported removed image mode');
     if (named && Object.hasOwn(named, 'extra_parameters'))
         emptyExtra(node, named.extra_parameters);
-    checkNamed(node, legacy ? ['model', 'prompt', 'size', 'mode', 'negative_prompt', 'seed', 'control_after_generate', 'extra_parameters'] : ['model', 'prompt', 'size', 'negative_prompt'], values);
-    if (legacy)
-        node.widgets_values = [values[0], values[1], values[2], values[4]];
-    else if (values !== node.widgets_values)
-        node.widgets_values = values;
-    if (named)
-        for (const name of ['mode', 'seed', 'control_after_generate', 'extra_parameters', 'wylon_configuration'])
+    if (named?.negative_prompt !== undefined && named.negative_prompt !== '')
+        fail(node, negativePromptError);
+    if (node.inputs?.some(input => input.name === 'negative_prompt' && input.link != null))
+        fail(node, negativePromptError);
+    if (seed === undefined)
+        seed = -1;
+    checkSeed(node, seed);
+    // Comfy.Workflow.NamedValuesRestore can pick either representation. Preserve
+    // all four fields in both, including when the named map is only a subset.
+    const [model = '', prompt = '', size = 'server_default'] = values ?? [named?.model, named?.prompt, named?.size];
+    const linkedModel = node.inputs?.some(input => input.name === 'model' && input.link != null);
+    if (typeof model !== 'string' || (!model.trim() && !linkedModel))
+        fail(node, missingModelError);
+    if (typeof prompt !== 'string' || typeof size !== 'string' || !size.trim())
+        fail(node, 'Invalid image prompt or size. / 生图提示词或尺寸无效。');
+    node.widgets_values = [model, prompt, size, seed];
+    if (named) {
+        for (const name of ['mode', 'negative_prompt', 'control_after_generate', 'extra_parameters', 'wylon_configuration'])
             delete named[name];
+        Object.assign(named, { model, prompt, size, seed });
+    }
 }
 function videoWidgets(node) {
     const stored = node.widgets_values, named = node.widgets_values_named;
@@ -249,7 +287,7 @@ function migrate(graph, ids) {
             reference.type = VIDEO;
             urlsSource(graph, ids, node, urlText(node, urls), inputs[urlSlot], urlSlot, reference);
         }
-        const removed = (name) => name === 'extra_parameters' || (node.type === I ? ['mode', 'seed', 'control_after_generate'].includes(name) : name === 'model' || name === 'video_urls' || (node.type === H ? name === 'reference_videos' || name.startsWith('images.') || name.startsWith('audios.') : name === 'first_frame' || name === 'last_frame'));
+        const removed = (name) => name === 'extra_parameters' || (node.type === I ? ['mode', 'negative_prompt', 'control_after_generate'].includes(name) : name === 'model' || name === 'video_urls' || (node.type === H ? name === 'reference_videos' || name.startsWith('images.') || name.startsWith('audios.') : name === 'first_frame' || name === 'last_frame'));
         const slots = new Map();
         const kept = node.type === R ? [reference] : [];
         inputs.forEach((input, index) => {
@@ -265,6 +303,8 @@ function migrate(graph, ids) {
             if (node.type === R && input.name === 'video_urls')
                 return; // Its STRING wire was rerouted through the source.
             const linked = input.link != null || originalLinks.some(link => { const [id, slot] = target(link); return String(id) === String(node.id) && slot === index; });
+            if (linked && node.type === I && input.name === 'negative_prompt')
+                fail(node, negativePromptError);
             if (linked)
                 fail(node, `incompatible media/model/removed-input connection (${input.name}). Disconnect or move it to a supported input before loading. / 媒体、模型或已移除输入连接冲突。`);
         });
@@ -301,4 +341,55 @@ export function migrateWorkflow(value) {
     saveCounters(ids);
     if (JSON.stringify(copy) !== JSON.stringify(value))
         Object.assign(value, copy);
+}
+// API imports bypass LiteGraph restoration. The host drops unknown widgets,
+// rounds integer fields and invokes model callbacks in object key order.
+// Validate literals before that can change what the user asked to generate.
+export function checkImageApiImport(value, capabilities) {
+    if (!value || typeof value !== 'object')
+        return;
+    const models = capabilities.image_models;
+    for (const [id, data] of Object.entries(value)) {
+        if (data?.class_type !== I)
+            continue;
+        const node = { id, type: I };
+        const inputs = data.inputs ?? {};
+        const { model, prompt, size = 'server_default', seed = -1, negative_prompt = '', mode = 'sync' } = inputs;
+        if (negative_prompt !== '')
+            fail(node, negativePromptError);
+        if (mode !== 'sync')
+            fail(node, 'Remove mode or use mode=sync. / 请移除 mode 或使用 mode=sync。');
+        if (Object.hasOwn(inputs, 'extra_parameters'))
+            emptyExtra(node, inputs.extra_parameters);
+        for (const name of Object.keys(inputs)) {
+            if (!['model', 'prompt', 'size', 'seed', 'mode', 'negative_prompt', 'extra_parameters'].includes(name))
+                fail(node, 'Unsupported image input. / 请移除不支持的生图输入。');
+            const link = inputs[name];
+            if (!Array.isArray(link))
+                continue;
+            const [source, slot] = link;
+            if (link.length !== 2 || (typeof source !== 'string' && !Number.isSafeInteger(source)) ||
+                !Object.hasOwn(value, source) || String(source) === id || !Number.isSafeInteger(slot) || slot < 0)
+                fail(node, `Invalid ${name} link. / 请检查 ${name} 连线。`);
+        }
+        const linkedModel = Array.isArray(model);
+        if (!linkedModel && (typeof model !== 'string' || !model.trim()))
+            fail(node, missingModelError);
+        const legacy = model === retiredImageModel || model === legacyH3ImageModel;
+        if (!linkedModel && !legacy && !Object.hasOwn(models, model))
+            fail(node, missingModelError);
+        // When model is linked, defer only the model-specific checks; unsupported
+        // sizes and out-of-range seeds are invalid for every active model.
+        const specs = linkedModel ? Object.values(models) : [models[model]];
+        if (!Array.isArray(size) && (typeof size !== 'string' || !size.trim() ||
+            (!legacy && size !== 'server_default' && !specs.some(spec => spec.sizes.includes(size)))))
+            fail(node, 'Invalid image size. Choose server_default or a model preset. / 请选择 server_default 或模型支持的生图尺寸。');
+        if (!Array.isArray(seed)) {
+            checkSeed(node, seed);
+            if (!legacy && seed !== -1 && !specs.some(spec => spec.seed))
+                fail(node, `Remove the seed override for ${model}. / 请移除 ${model} 的自定义种子。`);
+        }
+        if (!Array.isArray(prompt) && (typeof prompt !== 'string' || !prompt.trim()))
+            fail(node, 'Enter a nonempty image prompt. / 请输入非空的生图提示词。');
+    }
 }

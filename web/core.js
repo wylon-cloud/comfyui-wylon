@@ -1,10 +1,10 @@
 export function imageSizes(capabilities, model) {
     return ['server_default', ...(capabilities.image_models[model]?.sizes ?? [])];
 }
-export function applyImageSize(widget, capabilities, model) {
+export function applyImageSize(widget, capabilities, model, reset = true) {
     const values = imageSizes(capabilities, model);
     widget.options.values = values;
-    if (!values.includes(String(widget.value)))
+    if (reset && !values.includes(String(widget.value)))
         widget.value = 'server_default';
 }
 export const statuses = ['submitting', 'queued', 'pending', 'running', 'processing', 'completed', 'succeeded', 'success', 'failed', 'canceled', 'cancelled', 'expired', 'unknown', 'downloading', 'downloaded', 'interrupted', 'error', 'resuming'];

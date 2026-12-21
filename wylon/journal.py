@@ -6,7 +6,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from .contracts import IMAGE_MODELS, VIDEO_MODELS
+from .contracts import IMAGE_TASK_MODELS, VIDEO_MODELS
 
 STATUSES = {'queued', 'running', 'succeeded', 'failed', 'cancelled', 'expired', 'downloaded', 'interrupted', 'error'}
 FIELDS = {'id', 'kind', 'model', 'status', 'updated_at'}
@@ -17,7 +17,7 @@ def _validate(task_id, kind, model, status):
         raise ValueError('Invalid task ID')
     if kind not in ('image', 'video') or status not in STATUSES:
         raise ValueError('Invalid task metadata')
-    if model not in (IMAGE_MODELS if kind == 'image' else VIDEO_MODELS):
+    if not isinstance(model, str) or model not in (IMAGE_TASK_MODELS if kind == 'image' else VIDEO_MODELS):
         raise ValueError('Invalid model for task kind')
 
 

@@ -1,7 +1,7 @@
 {
   "label": "Qwen/Qwen-Image-2.1 · Wylon",
   "order": 50,
-  "description": "Wylon synchronous image generation via images/generations. Select a model-specific size in the workflow or keep server_default; no task ID; no mode or seed controls.",
+  "description": "Generate an image from the stage prompt and optional seed using Qwen-Image-2.1. Choose a size in the workflow or keep the Wylon default.",
   "result": {
     "type": "ui_save_url",
     "node": "2"
@@ -12,6 +12,10 @@
         "from": "main_prompt",
         "required": true,
         "error": "Enter an image prompt."
+      },
+      "seed": {
+        "from": "option:seed",
+        "cast": "int"
       }
     }
   }

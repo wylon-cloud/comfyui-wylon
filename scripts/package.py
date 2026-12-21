@@ -23,12 +23,18 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_NAME = 'ComfyUI-Wylon'
 WORKFLOW_NAME = 'Wylon-ComfyTV-Workflows'
-VERSION = '0.3.2'
+VERSION = '0.3.3'
+VIDEO_WORKFLOWS = ('wylon-h3-text', 'wylon-h3-first-last', 'wylon-ref2va')
+# ComfyTV tracks installed workflows by path. Give Biren its own path so an
+# upgrade cannot make an existing stage invoke a different model.
 WORKFLOWS = (
-    'image/wylon-qwen-2512', 'image/wylon-qwen-2-1',
-    'video/wylon-h3-text', 'video/wylon-h3-first-last', 'video/wylon-ref2va',
+    'image/wylon-qwen-2-1', 'image/wylon-h3-image-biren',
+    *(f'video/{name}' for name in VIDEO_WORKFLOWS),
 )
-EXISTING_TASK_EXAMPLES = ('wylon-get-image-task-result', 'wylon-get-video-task-result')
+EXAMPLE_WORKFLOWS = (
+    'wylon-qwen-2-1', 'wylon-h3-image', *VIDEO_WORKFLOWS,
+    'wylon-get-image-task-result', 'wylon-get-video-task-result',
+)
 PLUGIN_FILES = (
     '__init__.py', 'pyproject.toml', 'requirements.txt',
     'README.md', 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.zh-CN.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
@@ -43,7 +49,7 @@ PLUGIN_FILES = (
     'locales/en.json', 'locales/zh.json', 'shared/model-capabilities.json',
     'locales/en/nodeDefs.json', 'locales/zh/nodeDefs.json',
     'locales/en/commands.json', 'locales/zh/commands.json',
-    *(f'example_workflows/{Path(stem).name}.json' for stem in (*WORKFLOWS, *EXISTING_TASK_EXAMPLES)),
+    *(f'example_workflows/{name}.json' for name in EXAMPLE_WORKFLOWS),
 )
 WORKFLOW_FILES = (
     'README.md', 'README.zh-CN.md', 'manifest.json', 'LICENSE', 'THIRD_PARTY_NOTICES.md',

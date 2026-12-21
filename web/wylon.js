@@ -1,4 +1,4 @@
-import { migrateWorkflow } from './migration.js';
+import { checkImageApiImport, legacyH3ImageModel, migrateWorkflow, retiredImageModel } from './migration.js';
 import { app } from '../../../scripts/app.js';
 import { api } from '../../../scripts/api.js';
 import { apiErrorMessage, parsePageToken, formatTaskTimestamp, applyImageSize, languageFor, parseModels, parseStatus, parseTasks } from './core.js';
@@ -290,6 +290,8 @@ function translateNode(node) {
     const configure = node.widgets?.find(w => w.name === 'wylon_configuration');
     if (configure)
         configure.label = t('configureNode');
+    if (id === 'WylonGenerateImage')
+        refreshImageControls(node);
     node.setDirtyCanvas?.(true, true);
 }
 function bindNodeText(node) {
@@ -348,13 +350,15 @@ function bindConfiguration(node) {
         widget.serialize = false;
     }
 }
-function guardGraphLoads() {
+function guardGraphLoads(method, preflight) {
     // The host isolates extension-hook errors; preflight its public entry point
     // before it cleans the canvas or registers subgraphs.
-    const original = app.loadGraphData;
-    app.loadGraphData = function (...args) {
+    const original = app[method];
+    if (!original)
+        return;
+    app[method] = function (...args) {
         try {
-            migrateWorkflow(args[0]);
+            preflight(args[0]);
         }
         catch (error) {
             const notice = element('dialog', undefined, 'wylon-panel');
@@ -369,6 +373,34 @@ function guardGraphLoads() {
         return original.apply(this, args);
     };
 }
+function refreshImageControls(node, switched = false) {
+    const model = node.widgets?.find(w => w.name === 'model');
+    const size = node.widgets?.find(w => w.name === 'size');
+    const seed = node.widgets?.find(w => w.name === 'seed');
+    if (!model || !size)
+        return;
+    const id = String(model.value), spec = capabilities.image_models[id];
+    // Only an explicit choice starts new defaults. Retain unsupported values
+    // from a restored workflow for correction rather than submitting a fallback.
+    applyImageSize(size, capabilities, id, switched && !!spec);
+    if (switched && spec && !spec.seed && seed)
+        seed.value = -1;
+    size.disabled = !spec?.sizes?.length && size.value === 'server_default';
+    if (seed)
+        seed.disabled = !spec?.seed && seed.value === -1;
+    const labels = native[locale]?.nodeDefs.WylonGenerateImage?.inputs;
+    if (labels) {
+        if (id === retiredImageModel)
+            model.label = t('retiredModel');
+        else if (id === legacyH3ImageModel)
+            model.label = t('reselectModel');
+        else
+            model.label = labels.model.name;
+        size.label = size.disabled ? t('qwenSize') : labels.size.name;
+        if (seed)
+            seed.label = seed.disabled ? t('qwenSeed') : labels.seed.name;
+    }
+}
 function bindImageNode(node) {
     if (node.comfyClass !== 'WylonGenerateImage')
         return;
@@ -376,17 +408,21 @@ function bindImageNode(node) {
     const size = node.widgets?.find(w => w.name === 'size');
     if (!model || !size)
         return;
-    const update = () => { applyImageSize(size, capabilities, String(model.value)); node.setDirtyCanvas?.(true, true); };
     const original = model.callback;
-    model.callback = function (...args) { const result = original?.apply(this, args); update(); return result; };
-    update();
+    model.callback = function (...args) {
+        const result = original?.apply(this, args);
+        refreshImageControls(node, true);
+        node.setDirtyCanvas?.(true, true);
+        return result;
+    };
 }
 app.registerExtension({
     name: 'Wylon.Controls',
     commands: [{ id: 'Wylon.ShowTasks', label: 'Wylon tasks and configuration', function: () => { void showDialog(); } }],
     menuCommands: [{ path: ['Wylon'], commands: ['Wylon.ShowTasks'] }],
     async init() {
-        guardGraphLoads();
+        guardGraphLoads('loadGraphData', migrateWorkflow);
+        guardGraphLoads('loadApiJson', data => checkImageApiImport(data, capabilities));
         localeSetting = app.extensionManager?.setting?.get('Comfy.Locale') ?? app.ui?.settings?.getSettingValue('Comfy.Locale');
         const [i18n, capResponse] = await Promise.all([api.fetchApi('/i18n'), fetch(new URL('./model-capabilities.json', import.meta.url))]);
         native = await i18n.json();
@@ -406,14 +442,5 @@ app.registerExtension({
             void refreshMetadata(); });
     },
     nodeCreated(node) { bindImageNode(node); bindConfiguration(node); bindNodeText(node); },
-    loadedGraphNode(node) {
-        translateNode(node);
-        // Workflows restore widgets after nodeCreated; preserve valid model-specific values.
-        if (node.comfyClass === 'WylonGenerateImage') {
-            const model = node.widgets?.find(w => w.name === 'model');
-            const size = node.widgets?.find(w => w.name === 'size');
-            if (model && size)
-                applyImageSize(size, capabilities, String(model.value));
-        }
-    }
+    loadedGraphNode(node) { translateNode(node); }
 });

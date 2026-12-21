@@ -1,25 +1,25 @@
 {
   "name": "Wylon-ComfyTV-Workflows",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "distribution": "open-source",
   "compatibility": {
     "comfyui": "0.44.0",
     "comfytv": "1.13.1",
-    "comfyui_wylon": "0.3.2",
+    "comfyui_wylon": "0.3.3",
     "same_comfyui_server_required": true
   },
   "installation_root": "<ComfyUI>/user/comfytv/workflows",
   "credentials": "Configure through ComfyUI-Wylon Wylon tasks panel or WYLON_API_KEY server environment; no credentials in this pack",
   "workflow_pairs": [
     {
-      "graph": "workflows/image/wylon-qwen-2512.json",
-      "preset": "workflows/image/wylon-qwen-2512_preset.json",
+      "graph": "workflows/image/wylon-qwen-2-1.json",
+      "preset": "workflows/image/wylon-qwen-2-1_preset.json",
       "wylon_node_id": 1,
       "wylon_node_type": "WylonGenerateImage"
     },
     {
-      "graph": "workflows/image/wylon-qwen-2-1.json",
-      "preset": "workflows/image/wylon-qwen-2-1_preset.json",
+      "graph": "workflows/image/wylon-h3-image-biren.json",
+      "preset": "workflows/image/wylon-h3-image-biren_preset.json",
       "wylon_node_id": 1,
       "wylon_node_type": "WylonGenerateImage"
     },

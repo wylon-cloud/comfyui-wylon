@@ -3,7 +3,7 @@
 <h1>ComfyUI-Wylon</h1>
 <p><strong>Wylon image and video generation, connected to your ComfyUI workflows.</strong></p>
 
-[![Version](https://img.shields.io/badge/version-0.3.2-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.3-blue)](CHANGELOG.md)
 [![MIT License](https://img.shields.io/github/license/wylon-cloud/comfyui-wylon)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-0.44.0-222222)](https://github.com/Comfy-Org/ComfyUI/tree/v0.44.0)
@@ -16,9 +16,9 @@
 
 </div>
 
-Generate images with Qwen and videos with MiniMax H3 through the [Wylon API](https://wylon.cn), using native ComfyUI nodes. Connect results to the rest of your graph, keep video soundtracks, and retrieve accepted video tasks after interrupted waiting. **No local model weights are required.**
+Generate images with Qwen or MiniMax H3-Image-Biren and videos with MiniMax H3 through the [Wylon API](https://wylon.cn), using native ComfyUI nodes. Connect results to the rest of your graph, keep video soundtracks, and retrieve accepted video tasks after interrupted waiting. **No local model weights are required.**
 
-- 🖼️ **Image generation:** Qwen-Image-2512 and Qwen-Image-2.1, with model-specific size presets.
+- 🖼️ **Image generation:** Choose a size and seed with Qwen-Image-2.1 or send just a prompt to MiniMax H3-Image-Biren.
 - 🎬 **Video generation:** text, first/last frames, or image/video/audio references through H3 and Ref2VA.
 - 🔌 **Native media:** `IMAGE` and `VIDEO` outputs, native `IMAGE`/`AUDIO` reference inputs, plus task IDs and local file paths.
 - 🔄 **Task recovery:** a task panel and two Get Task Result nodes retrieve existing tasks without submitting a new generation.
@@ -77,7 +77,7 @@ git clone https://github.com/wylon-cloud/comfyui-wylon.git .\ComfyUI\custom_node
 2. Extract it, rename `comfyui-wylon-main` to `ComfyUI-Wylon`, and place that folder directly inside `ComfyUI/custom_nodes/`. The result must be `ComfyUI/custom_nodes/ComfyUI-Wylon/__init__.py`.
 3. Run the dependency command above for your installation, then **restart ComfyUI and refresh the browser page**.
 
-A locally built `ComfyUI-Wylon-0.3.2.zip` already contains the correctly named plugin folder. To build that runtime archive and the separate `Wylon-ComfyTV-Workflows-0.3.2.zip` from a source checkout, run `npm run package` (developer tooling) or `python scripts/package.py` with the selected Python; see [CONTRIBUTING](CONTRIBUTING.md) for build and validation steps.
+A locally built `ComfyUI-Wylon-0.3.3.zip` already contains the correctly named plugin folder. To build that runtime archive and the separate `Wylon-ComfyTV-Workflows-0.3.3.zip` from a source checkout, run `npm run package` (developer tooling) or `python scripts/package.py` with the selected Python; see [CONTRIBUTING](CONTRIBUTING.md) for build and validation steps.
 
 ## 🔑 Configure your API key
 
@@ -102,7 +102,7 @@ Effective priority is **session → saved local → environment**. The default A
 ## 🚀 Your first generation
 
 1. Load the [Qwen-Image-2.1 example](example_workflows/wylon-qwen-2-1.json) in ComfyUI, or add **Wylon Generate Image** from the **Wylon** node category.
-2. Select a Qwen model and enter a prompt. Image generation is synchronous; use `server_default` or a size supported by the selected model.
+2. Enter a prompt. With the default Qwen-Image-2.1 model, you can choose a size and seed. Switching to MiniMax H3-Image-Biren resets both to server defaults.
 3. Connect `IMAGE` to native **Preview Image** or **Save Image**, then queue the workflow.
 4. For text-to-video, load the [H3 example](example_workflows/wylon-h3-text.json), use its fixed `MiniMaxAI/MiniMax-H3` model, and connect `VIDEO` to native **Save Video**.
 
@@ -116,8 +116,8 @@ Open a JSON file in ComfyUI or drag it onto the canvas. Supply your own media fo
 
 | Workflow | Start here for |
 | --- | --- |
-| [Qwen-Image-2512](example_workflows/wylon-qwen-2512.json) | Text-to-image with Qwen-Image-2512 |
 | [Qwen-Image-2.1](example_workflows/wylon-qwen-2-1.json) | Text-to-image with Qwen-Image-2.1 |
+| [MiniMax H3-Image-Biren](example_workflows/wylon-h3-image.json) | Text-to-image with MiniMax H3-Image-Biren |
 | [H3 text-to-video](example_workflows/wylon-h3-text.json) | Video from a text prompt |
 | [H3 first/last frames](example_workflows/wylon-h3-first-last.json) | Video guided by dedicated frame inputs |
 | [Ref2VA references](example_workflows/wylon-ref2va.json) | Image/video/audio references; provide an image or video and disconnect unused loaders |
@@ -128,10 +128,10 @@ For an existing task ID, use [Get image task result](example_workflows/wylon-get
 
 | Model | Supported generation in this integration | Inputs / limits |
 | --- | --- | --- |
-| `Qwen/Qwen-Image-2512` | Text-to-image | Prompt and model-specific size; one image per request |
-| `Qwen/Qwen-Image-2.1` | Text-to-image | Prompt and model-specific size; one image per request |
+| `Qwen/Qwen-Image-2.1` | Text-to-image (default) | Prompt, seven size presets or `server_default`, optional seed |
+| `MiniMaxAI/MiniMax-H3-Image-Biren` | Text-to-image | Sends only model and prompt |
 | `MiniMaxAI/MiniMax-H3` | Text-to-video, first/last-frame video | Optional native `first_frame` / `last_frame`, one image each |
-| `MiniMaxAI/MiniMax-H3-Ref2VA` | Video with image/video/audio references | Up to **9 images, 3 video URLs, 3 audio clips**; requires at least one image or video |
+| `MiniMaxAI/MiniMax-H3-Ref2VA` | Video with image/video/audio references | **12 references total**: up to 9 images, 3 video URLs and 3 audio clips; include at least one image or video |
 
 Video output is **768p, 5–15 whole seconds**. Ref2VA does not accept the dedicated first/last-frame roles; audio alone is insufficient. Reference videos must be **public HTTPS URLs reachable by Wylon**, entered one per line in the `urls` control of **Wylon Reference Video URL** and connected to Ref2VA’s `reference_videos` port. Local paths, Base64 video, localhost/LAN URLs and automatic uploading are unsupported.
 
@@ -148,9 +148,15 @@ Video output is **768p, 5–15 whole seconds**. Ref2VA does not accept the dedic
 
 Each video generation node has one fixed model and exposes only its supported inputs: H3 for text/frames, Ref2VA for references. Neither has a model selector. Generation/result-retrieval outputs include `task_id` and `file_path`; image generation keeps `task_id` empty for compatibility and has no task-based recovery. Native `VIDEO` retains the downloaded MP4's soundtrack.
 
-For video requests, a nonnegative `seed` is forwarded within the supported API range; `-1` omits it. Model support determines its effect, so a fixed value is not a promise of identical output. `control_after_generate` changes the local video seed for the next queue run; it is not an API parameter. Image generation has no mode, seed or seed-policy controls.
+Qwen-Image-2.1 and both video models accept a `seed`. Set it to `-1` to omit it; `0` is a valid seed. A fixed seed does not guarantee identical results. Only video has `control_after_generate`, which adjusts the next seed locally and is never sent to Wylon.
 
-See [models and media](docs/USAGE.md#models-and-media) for image sizes, clip duration/size limits and native video component connections. Wylon's service documentation covers [image generation](https://portal.wylon.cn/zh/docs-generation-images.html) and [video generation](https://portal.wylon.cn/zh/docs-generation-videos.html).
+**Older workflows:** The plugin never substitutes another model. You can still look up an existing asynchronous task by ID.
+
+- If the saved H3 image ID lacks the `-Biren` suffix, select **MiniMax H3-Image-Biren** and save the workflow.
+- Qwen-Image-2512 is retired. Choose a new model and size before running the graph.
+- For an image node with a negative prompt, clear or disconnect that input in the previous version and save a copy before opening it here.
+
+See [models and media](docs/USAGE.md#models-and-media) for image sizes, clip duration/size limits and native video component connections. Wylon's service documentation covers [image generation](https://wylon.cn/zh/api/image-generations) and [video generation](https://portal.wylon.cn/zh/docs-generation-videos.html).
 
 ## 🔄 Recovery and troubleshooting
 

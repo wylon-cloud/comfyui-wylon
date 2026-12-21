@@ -1,12 +1,12 @@
-export interface Capabilities { image_models: Record<string, { sizes: string[] }> }
+export interface Capabilities { image_models: Record<string, { sizes: string[]; seed:boolean }> }
 export interface SizeWidget { value: unknown; options: { values?: string[] } }
 export function imageSizes(capabilities: Capabilities, model: string): string[] {
   return ['server_default', ...(capabilities.image_models[model]?.sizes ?? [])];
 }
-export function applyImageSize(widget: SizeWidget, capabilities: Capabilities, model: string): void {
+export function applyImageSize(widget: SizeWidget, capabilities: Capabilities, model: string, reset = true): void {
   const values = imageSizes(capabilities, model);
   widget.options.values = values;
-  if (!values.includes(String(widget.value))) widget.value = 'server_default';
+  if (reset && !values.includes(String(widget.value))) widget.value = 'server_default';
 }
 export const statuses = ['submitting','queued','pending','running','processing','completed','succeeded','success','failed','canceled','cancelled','expired','unknown','downloading','downloaded','interrupted','error','resuming'] as const;
 export type StatusName = typeof statuses[number];

@@ -40,10 +40,10 @@
         "Node name for S&R": "WylonGenerateImage"
       },
       "widgets_values": [
-        "Qwen/Qwen-Image-2512",
-        "A quiet harbor at sunrise",
+        "MiniMaxAI/MiniMax-H3-Image-Biren",
+        "A red tram climbing a cobblestone street in the rain, watercolor on textured paper",
         "server_default",
-        ""
+        -1
       ]
     },
     {

@@ -5,7 +5,7 @@
     "inputs": {
       "model": {
         "name": "Model",
-        "tooltip": "Select a Wylon model. The API model ID is unchanged."
+        "tooltip": "Set size and seed with Qwen-Image-2.1. Switching to H3-Image-Biren resets both to server defaults."
       },
       "prompt": {
         "name": "Prompt",
@@ -13,11 +13,11 @@
       },
       "size": {
         "name": "Image size",
-        "tooltip": "Presets follow the selected model; server_default omits size."
+        "tooltip": "Choose a Qwen-Image-2.1 preset. server_default omits size."
       },
-      "negative_prompt": {
-        "name": "Negative prompt",
-        "tooltip": "Optional model-dependent negative prompt."
+      "seed": {
+        "name": "Seed",
+        "tooltip": "Qwen-Image-2.1: -1 omits the seed. Values from 0 to 4294967295 are sent unchanged."
       }
     },
     "outputs": {
@@ -93,7 +93,7 @@
   },
   "WylonRef2VAVideo": {
     "display_name": "Wylon Ref2VA Video (Reference Media)",
-    "description": "Submit a fixed MiniMaxAI/MiniMax-H3-Ref2VA task and wait. Connect reference images, dedicated reference-video URLs, and optional audio; audio requires an image or video.",
+    "description": "Generate with MiniMaxAI/MiniMax-H3-Ref2VA. Connect up to 12 references in total: images, video URLs and optional audio. Include at least one image or video.",
     "inputs": {
       "prompt": {
         "name": "Prompt",

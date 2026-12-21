@@ -7,8 +7,10 @@ from pathlib import Path
 
 from comfy_api.latest import io
 from comfy_execution.validation import validate_node_input
-from .contracts import build_image_request, build_video_request, validate_video_parameters, validate_image_parameters, ReferenceVideoBundle, validate_reference_video_bundle
-from .media import image_batch_count, tensor_to_data_urls, audio_to_data_url, audio_duration
+from .contracts import (ReferenceVideoBundle, build_image_request, build_video_request,
+                        validate_image_parameters, validate_reference_counts,
+                        validate_reference_video_bundle, validate_video_parameters)
+from .media import InlineMediaBudget, image_batch_count, tensor_to_data_urls, audio_to_data_url, audio_duration
 from .runtime import execute_media, task_id_error
 
 CAPS = json.loads((Path(__file__).resolve().parents[1] / 'shared/model-capabilities.json').read_text())
@@ -57,12 +59,12 @@ def schema(node_id, name, inputs, kind, description, category='Wylon', *, output
                      has_intermediate_output=True, is_output_node=output, accept_all_inputs=legacy_inputs)
 
 
-def frame_url(image):
+def frame_url(image, budget):
     if image is None:
         return None
     if image_batch_count(image) != 1:
         raise ValueError('Each frame input accepts exactly one image')
-    return tensor_to_data_urls(image, max_images=1)[0]
+    return tensor_to_data_urls(image, max_images=1, budget=budget)[0]
 
 
 def ordered_values(group):
@@ -99,12 +101,12 @@ def image_input_error(values, input_types=None):
         return 'Unsupported image input: ' + ', '.join(sorted(unknown))
     if 'mode' in values and values['mode'] != 'sync':
         return 'Wylon Generate Image is synchronous only; remove the legacy mode input or use mode=sync.'
-    if 'seed' in values and (type(values['seed']) is not int or values['seed'] != -1):
-        return 'seed is unsupported by synchronous Wylon Generate Image; remove the legacy seed input.'
+    if 'negative_prompt' in linked:
+        return 'Disconnect the legacy image negative_prompt. / 请断开旧生图节点的负向提示词连接。'
     valid = removed_extra_error(values)
     if valid is not True:
         return valid
-    parameters = {name: values[name] for name in ('model', 'prompt', 'size', 'negative_prompt')
+    parameters = {name: values[name] for name in ('model', 'prompt', 'size', 'negative_prompt', 'seed')
                   if name in values and not (values[name] is None and name in linked)}
     try:
         validate_image_parameters(parameters)
@@ -119,9 +121,9 @@ class WylonGenerateImage(io.ComfyNode):
         return schema('WylonGenerateImage', 'Wylon Generate Image', [
             io.Combo.Input('model', options=IMAGE_MODELS, default=IMAGE_MODELS[0], tooltip='Image generation model.'),
             io.String.Input('prompt', default='', multiline=True, tooltip='Describe the image to generate.'),
-            io.Combo.Input('size', options=SIZES, default='server_default', tooltip='Image size presets depend on the selected model.'),
-            io.String.Input('negative_prompt', default='', multiline=True, advanced=True,
-                            tooltip='Negative prompt; support depends on the model.'),
+            io.Combo.Input('size', options=SIZES, default='server_default', tooltip='Qwen-Image-2.1 size. server_default omits size.'),
+            io.Int.Input('seed', optional=True, default=-1, min=-1, max=4294967295, control_after_generate=False,
+                         tooltip='Qwen-Image-2.1 seed. -1 omits the seed; 0 is a valid seed.'),
         ], 'image', 'Generate and download one image synchronously. The task ID output is empty.', legacy_inputs=True)
 
     @classmethod
@@ -129,11 +131,11 @@ class WylonGenerateImage(io.ComfyNode):
         return image_input_error(values, input_types)
 
     @classmethod
-    async def execute(cls, model, prompt, size='server_default', negative_prompt='', **legacy):
-        valid = image_input_error(dict(legacy, model=model, prompt=prompt, size=size, negative_prompt=negative_prompt))
+    async def execute(cls, model, prompt, size='server_default', seed=-1, **legacy):
+        valid = image_input_error(dict(legacy, model=model, prompt=prompt, size=size, seed=seed))
         if valid is not True:
             raise ValueError(valid)
-        payload = build_image_request(model, prompt, size=size, mode='sync', negative_prompt=negative_prompt)
+        payload = build_image_request(model, prompt, size=size, mode='sync', seed=seed)
         return await execute_media(cls, 'image', payload, mode='sync')
 
 
@@ -201,21 +203,19 @@ async def execute_video(cls, model, prompt, duration, resolution, ratio, negativ
     video_refs = list(validate_reference_video_bundle(reference_videos)) if reference_videos is not None else []
     image_inputs = ordered_values(images)
     audio_inputs = ordered_values(audios)
-    if len(audio_inputs) > 3:
-        raise ValueError('At most 3 reference audios')
-    remaining_images = 9
-    for image in image_inputs:
-        remaining_images -= image_batch_count(image, max_images=remaining_images)
+    image_count = sum(image_batch_count(image) for image in image_inputs)
+    validate_reference_counts(image_count, len(video_refs), len(audio_inputs))
     for frame in (first_frame, last_frame):
         if frame is not None and image_batch_count(frame) != 1:
             raise ValueError('Each frame input accepts exactly one image')
     if sum(audio_duration(audio) for audio in audio_inputs) > 15:
         raise ValueError('Total reference audio must not exceed 15 seconds')
+    budget = InlineMediaBudget()
     image_urls = []
     for image in image_inputs:
-        image_urls.extend(tensor_to_data_urls(image, max_images=9 - len(image_urls)))
-    audio_urls = [audio_to_data_url(audio) for audio in audio_inputs]
-    payload = build_video_request(model, prompt, first_frame=frame_url(first_frame), last_frame=frame_url(last_frame),
+        image_urls.extend(tensor_to_data_urls(image, budget=budget))
+    audio_urls = [audio_to_data_url(audio, budget=budget) for audio in audio_inputs]
+    payload = build_video_request(model, prompt, first_frame=frame_url(first_frame, budget), last_frame=frame_url(last_frame, budget),
                                   images=image_urls, videos=video_refs, audios=audio_urls, duration=duration,
                                   resolution=resolution, ratio=ratio, negative_prompt=negative_prompt,
                                   seed=seed)
@@ -260,7 +260,7 @@ class WylonRef2VAVideo(io.ComfyNode):
                               tooltip='Reference images; up to 9 images in total.'),
             io.Autogrow.Input('audios', template=io.Autogrow.TemplatePrefix(io.Audio.Input('audio', tooltip='Reference audio.'), prefix='audio_', min=0, max=3), optional=True,
                               tooltip='Up to 3 reference audios, 15 seconds total; also supply an image or video.'),
-        ], 'video', 'Generate with the fixed MiniMaxAI/MiniMax-H3-Ref2VA model using reference images/video/audio. Audio requires an image or video. Submit, wait, and download.',
+        ], 'video', 'Generate with MiniMaxAI/MiniMax-H3-Ref2VA. Use up to 12 references in total, including at least one image or video. Submit, wait, and download.',
            category='Wylon/Video', legacy_inputs=True)
 
     @classmethod

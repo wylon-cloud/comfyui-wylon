@@ -4,33 +4,107 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import tempfile
 import time
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit
 import aiohttp
 from yarl import URL
-from .contracts import validate_media_url
+from .contracts import REQUEST_LIMIT, REQUEST_LIMIT_ERROR, validate_media_url
 
 
 def _redact(message, api_key=''):
     text = str(message)
-    if api_key:
-        text = text.replace(api_key, '[REDACTED]')
-    text = re.sub(r'data:[^\s\"\'<>]+', '[MEDIA REDACTED]', text, flags=re.I)
-    text = re.sub(r'https?://[^\s\"\'<>]+', '[URL REDACTED]', text, flags=re.I)
-    text = re.sub(r'Bearer\s+[^\s\"\'<>]+', 'Bearer [REDACTED]', text, flags=re.I)
+    for layer in range(4):
+        text = re.sub(r'data:[^\s\"\'<>]+', '[MEDIA REDACTED]', text, flags=re.I)
+        text = re.sub(r'https?://[^\s\"\'<>]+', '[URL REDACTED]', text, flags=re.I)
+        text = re.sub(r'Bearer\s+[^\s\"\'<>]+', 'Bearer [REDACTED]', text, flags=re.I)
+        if api_key:
+            text = text.replace(api_key, '[REDACTED]')
+        if layer == 3 or '%' not in text:
+            break
+        text = unquote(text)
+    text = re.sub(r'(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{24,}', '[REDACTED]', text, flags=re.I)
     return text[:2000]
+
+
+def _provider_error(error, api_key):
+    """Only project known public fields; never print a raw response or input."""
+    if isinstance(error, str):
+        return _redact(error, api_key)
+    if not isinstance(error, dict):
+        return 'Request failed'
+    parts = []
+    code = error.get('code')
+    if code in ('rate_limit_exceeded', 'AccountRateLimitExceeded'):
+        parts.append('Rate limit: slow down requests / 请求过于频繁，请稍后再试')
+    elif code in ('concurrency_limit_exceeded', 'InflightBatchsizeExceeded'):
+        parts.append('Concurrency limit: wait for active tasks to finish / 并发已满，请等待运行中的任务结束')
+    details = error.get('details')
+    entries = [error] + (details[:12] if isinstance(details, list) else [])
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        fields = []
+        for field in ('code', 'param'):
+            value = entry.get(field)
+            if isinstance(value, str) and re.fullmatch(r'[a-zA-Z0-9_.\[\]-]{1,128}', value):
+                fields.append(f'{field}={value}')
+        message = entry.get('message')
+        if isinstance(message, str) and message:
+            fields.append(_redact(message, api_key)[:300])
+        if fields:
+            parts.append(' '.join(fields))
+    return '; '.join(parts) or 'Request failed'
+
+
+def _rate_limit_delay(retry_after, attempt):
+    value = (retry_after or '').strip()
+    if value.isascii() and value.isdigit():
+        return float(value)
+    if value:
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is not None:
+                return max(0, when.timestamp() - time.time())
+        except (ValueError, OverflowError, OSError):
+            pass
+    # Leave the host's seeded random generator untouched.
+    return 2 ** (attempt + 1) + secrets.randbelow(500) / 1000
+
+
+async def _retry_get(response, attempt, *, deadline=None, interrupt=None):
+    delay = (_rate_limit_delay(response.headers.get('Retry-After'), attempt)
+             if response.status == 429 else 0.2 * (2 ** attempt))
+    # Never shorten the provider's delay to fit the polling budget.
+    if delay > 60 or (deadline is not None and time.monotonic() + delay >= deadline):
+        return False
+    response.release()
+    await _sleep(delay, interrupt)
+    return True
 
 
 class WylonError(RuntimeError):
     def __init__(self, message, *, api_key='', task_id=None, http_status: int | None = None):
         self.task_id = task_id
         self.http_status = http_status
-        safe = _redact(message, api_key)
-        if task_id:
-            safe += ' (task_id=' + _redact(task_id, api_key) + ')'
-        super().__init__(safe)
+        self.message = _redact(message, api_key)
+        suffix = ' (task_id=' + _redact(task_id, api_key) + ')' if task_id else ''
+        super().__init__(self.message + suffix)
+
+
+def _request_body(payload):
+    # Send these exact bytes. A Unicode prompt need not widen a full Base64 body.
+    body = bytearray()
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'))
+    for part in encoder.iterencode(payload):
+        chunk = part.encode('utf-8')
+        if len(body) + len(chunk) > REQUEST_LIMIT:
+            raise WylonError(REQUEST_LIMIT_ERROR)
+        body.extend(chunk)
+    return body
 
 
 class _PublicResolver(aiohttp.resolver.ThreadedResolver):
@@ -59,6 +133,9 @@ def _check_interrupt(interrupt, task_id=None):
 
 
 async def _sleep(delay, interrupt=None, task_id=None):
+    if interrupt is None:
+        await asyncio.sleep(delay)
+        return
     end = time.monotonic() + delay
     while time.monotonic() < end:
         _check_interrupt(interrupt, task_id)
@@ -102,16 +179,22 @@ class WylonClient:
             await self._session.close()
             self._session = None
 
-    async def _request(self, method, path, payload=None, task_id=None, response_limit=1024 * 1024, *, timeout=None):
+    async def _request(self, method, path, payload=None, task_id=None, response_limit=1024 * 1024, *, timeout=None, deadline=None):
         if self._session is None:
             raise WylonError('Use WylonClient as an async context manager', task_id=task_id)
         request_options = {} if timeout is None else {'timeout': aiohttp.ClientTimeout(total=timeout)}
+        headers = {'Authorization': 'Bearer ' + self.api_key}
+        if payload is not None:
+            headers['Content-Type'] = 'application/json'
+            request_options['data'] = _request_body(payload)
         for attempt in range(3 if method == 'GET' else 1):
+            can_retry = method == 'GET' and attempt < 2
             try:
-                async with self._session.request(method, self.base_url + path, json=payload, headers={'Authorization': 'Bearer ' + self.api_key}, allow_redirects=False, **request_options) as response:
-                    if method == 'GET' and response.status in (408, 429, 500, 502, 503, 504) and attempt < 2:
-                        await _sleep(0.2 * (2 ** attempt))
-                        continue
+                async with self._session.request(method, self.base_url + path, headers=headers, allow_redirects=False, **request_options) as response:
+                    if can_retry and response.status in (408, 429, 500, 502, 503, 504):
+                        if await _retry_get(response, attempt, deadline=deadline):
+                            continue
+                        can_retry = False
                     chunks = []
                     size = 0
                     async for chunk in response.content.iter_chunked(65536):
@@ -128,14 +211,14 @@ class WylonClient:
                         result = {}
                     if response.status >= 300:
                         detail = result.get('error', {}) if isinstance(result, dict) else {}
-                        message = detail.get('message', 'Request failed') if isinstance(detail, dict) else str(detail)
+                        message = _provider_error(detail, self.api_key)
                         raise WylonError(f'HTTP {response.status}: {message}', api_key=self.api_key,
                                          task_id=task_id, http_status=response.status)
                     if not isinstance(result, dict):
                         raise WylonError('API returned an invalid response object', task_id=task_id)
                     return result
             except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-                if method == 'GET' and attempt < 2:
+                if can_retry:
                     await _sleep(0.2 * (2 ** attempt))
                     continue
                 raise WylonError(f'API connection failed: {exc}', api_key=self.api_key, task_id=task_id) from None
@@ -146,10 +229,11 @@ class WylonClient:
     async def generate_sync(self, payload):
         return await self._request('POST', '/images/generations', payload, response_limit=96 * 1024 * 1024, timeout=180)
 
-    async def get_task(self, task_id):
+    async def get_task(self, task_id, *, deadline=None):
         if not isinstance(task_id, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}', task_id):
             raise WylonError('Invalid task ID')
-        return await self._request('GET', '/contents/generations/tasks/' + quote(task_id, safe='') + '?detail=true', task_id=task_id)
+        return await self._request('GET', '/contents/generations/tasks/' + quote(task_id, safe='') + '?detail=true',
+                                   task_id=task_id, deadline=deadline)
 
     async def models(self):
         return await self._request('GET', '/models')
@@ -165,7 +249,8 @@ class WylonClient:
             if remaining <= 0:
                 raise WylonError('Polling timed out; use Wylon Get Task Result later', task_id=task_id)
             try:
-                task = await asyncio.wait_for(_interruptible(self.get_task(task_id), interrupt, task_id), timeout=remaining)
+                query = self.get_task(task_id, deadline=deadline)
+                task = await asyncio.wait_for(_interruptible(query, interrupt, task_id), timeout=remaining)
             except asyncio.TimeoutError:
                 raise WylonError('Polling timed out; use Wylon Get Task Result later', task_id=task_id) from None
             if task.get('id') != task_id:
@@ -180,9 +265,10 @@ class WylonClient:
             _check_interrupt(interrupt, task_id)
             status = task.get('status')
             if task.get('file_status') == 'expired' or status in ('failed', 'cancelled', 'expired'):
-                error = task.get('error', {})
-                message = error.get('message', '') if isinstance(error, dict) else str(error)
-                raise WylonError(f'Task {status}; {message}', api_key=self.api_key, task_id=task_id)
+                reason = 'Task result expired' if task.get('file_status') == 'expired' else f'Task {status}'
+                if task.get('error'):
+                    reason += '; ' + _provider_error(task['error'], self.api_key)
+                raise WylonError(reason, api_key=self.api_key, task_id=task_id)
             if status == 'succeeded':
                 if task.get('file_status') == 'available':
                     return task
@@ -226,16 +312,21 @@ class WylonClient:
             target.parent.mkdir(parents=True, exist_ok=True)
             connector = aiohttp.TCPConnector(resolver=_PublicResolver())
             async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=max(120, self.timeout)), trust_env=False, auto_decompress=False, headers={'Accept-Encoding': 'identity'}) as session:
-                for redirects in range(6):
+                redirects = retries = 0
+                while True:
                     self._validate_asset_url(url)
                     response = await _interruptible(session.get(url, allow_redirects=False), interrupt)
                     async with response:
+                        if response.status == 429 and retries < 2 and await _retry_get(response, retries, interrupt=interrupt):
+                            retries += 1
+                            continue
                         if response.status in (301, 302, 303, 307, 308):
                             if redirects == 5 or not response.headers.get('Location'):
                                 raise WylonError('Asset redirect limit reached')
                             location = response.headers['Location']
                             self._check_asset_url_credential(location)
                             url = urljoin(url, location)
+                            redirects += 1
                             continue
                         if response.status != 200:
                             raise WylonError(f'Asset download failed (HTTP {response.status})')
@@ -260,7 +351,6 @@ class WylonClient:
                         _check_interrupt(interrupt)
                         os.replace(temporary, target)
                         return target
-                raise WylonError('Asset redirect limit reached')
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
             raise WylonError(f'Asset download failed: {exc}', api_key=self.api_key) from None
         finally:

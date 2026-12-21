@@ -1,5 +1,4 @@
 """Request builders shared by nodes; presets come from the shipped capability file."""
-import base64
 from dataclasses import dataclass
 import ipaddress
 import json
@@ -9,25 +8,46 @@ from urllib.parse import urlsplit
 
 CAPABILITIES = json.loads((Path(__file__).parent.parent / 'shared/model-capabilities.json').read_text())
 IMAGE_MODELS = CAPABILITIES['image_models']
+RETIRED_IMAGE_MODEL = 'Qwen/Qwen-Image-2512'
+LEGACY_H3_IMAGE_MODEL = 'MiniMaxAI/MiniMax-H3-Image'
+# Existing task records keep their original IDs independently of the generation menu.
+IMAGE_TASK_MODELS = frozenset({'Qwen/Qwen-Image-2.1', RETIRED_IMAGE_MODEL, LEGACY_H3_IMAGE_MODEL})
 VIDEO_MODELS = CAPABILITIES['video_models']
+IMAGE_LIMIT = 30_000_000
+AUDIO_LIMIT = 15_000_000
+REQUEST_LIMIT = 64 * 1024 * 1024
+REQUEST_LIMIT_ERROR = 'JSON request exceeds 64 MiB including Base64; reduce the input size / 含 Base64 的请求超过 64 MiB，请缩小输入'
+_BASE64 = re.compile(r'[A-Za-z0-9+/]+={0,2}')
+
+
+def validate_reference_counts(images, videos, audios):
+    limits = CAPABILITIES['video']
+    if images > limits['max_images'] or videos > limits['max_videos'] or audios > limits['max_audios']:
+        raise ValueError('Reference media count exceeds model limits: 9 images, 3 videos, 3 audios')
+    total = images + videos + audios
+    if total > limits['max_references']:
+        raise ValueError(f'Ref2VA: {total} references, limit 12 ({images} images, {videos} videos, {audios} audio clips) / 参考素材合计不能超过 12 个')
 
 
 def validate_media_url(url: str, kind: str) -> str:
-    if not isinstance(url, str) or not url or any(c.isspace() for c in url):
+    if not isinstance(url, str) or not url:
         raise ValueError('Media must be a public HTTPS URL or supported data URI')
     if url.startswith('data:'):
         if kind not in ('image', 'audio'):
             raise ValueError('Reference video requires a public HTTPS URL; Base64 is unsupported')
-        match = re.fullmatch(r'data:' + kind + r'/[a-zA-Z0-9.+-]+;base64,([A-Za-z0-9+/=]+)', url)
+        match = re.match(r'data:' + kind + r'/[a-zA-Z0-9.+-]+;base64,', url)
         if not match:
             raise ValueError('Invalid media data URI')
-        try:
-            size = len(base64.b64decode(match[1], validate=True))
-        except ValueError:
-            raise ValueError('Invalid media Base64') from None
-        if size > (30 if kind == 'image' else 15) * 1024 * 1024:
+        # Check the decoded length without allocating a second copy of the file.
+        length = len(url) - match.end()
+        padding = 2 if url.endswith('==') else int(url.endswith('='))
+        if length // 4 * 3 - padding > (IMAGE_LIMIT if kind == 'image' else AUDIO_LIMIT):
             raise ValueError('Media exceeds file size limit')
+        if length % 4 or not _BASE64.fullmatch(url, match.end()):
+            raise ValueError('Invalid media Base64')
         return url
+    if any(c.isspace() for c in url):
+        raise ValueError('Media must be a public HTTPS URL or supported data URI')
     try:
         parsed = urlsplit(url)
         host = (parsed.hostname or '').lower().rstrip('.')
@@ -103,34 +123,51 @@ def _extra(payload, extra, kind):
 
 def validate_image_parameters(parameters):
     """Validate resolved image widgets; defer model-specific size checks for links."""
-    if 'model' in parameters and parameters['model'] not in IMAGE_MODELS:
-        raise ValueError('Unsupported image model')
+    if 'model' in parameters:
+        model = parameters['model']
+        if model == RETIRED_IMAGE_MODEL:
+            raise ValueError('Qwen-Image-2512 has been retired. Select a new model and size before running. '
+                             '/ Qwen-Image-2512 已下线，请重新选择模型和尺寸后运行。')
+        if model == LEGACY_H3_IMAGE_MODEL:
+            raise ValueError('Select MiniMax H3-Image-Biren instead of the old H3 image ID before running. '
+                             '/ 请将旧版 H3 生图模型手动切换为 MiniMax H3-Image-Biren 后再运行。')
+        if not isinstance(model, str) or model not in IMAGE_MODELS:
+            raise ValueError('Unsupported image model / 请选择可用的生图模型')
     if 'prompt' in parameters:
         _text(parameters['prompt'], 'prompt', True)
-    if 'negative_prompt' in parameters:
-        _text(parameters['negative_prompt'], 'negative_prompt')
+    if parameters.get('negative_prompt', '') != '':
+        raise ValueError('Remove the legacy image negative_prompt before running. / 请先清空旧生图节点的负向提示词。')
+    if 'seed' in parameters:
+        seed = parameters['seed']
+        if type(seed) is not int or not -1 <= seed <= 4294967295:
+            raise ValueError('Image seed must be an integer from -1 to 4294967295 / 图片种子必须是 -1 至 4294967295 的整数')
+        if seed != -1 and 'model' in parameters and not IMAGE_MODELS[parameters['model']]['seed']:
+            raise ValueError('Set seed to -1 or disconnect it for this model. / 该模型请将种子设为 -1 或断开种子连接。')
     if 'size' in parameters and parameters['size'] != 'server_default':
         models = [parameters['model']] if 'model' in parameters else IMAGE_MODELS
         if not any(parameters['size'] in IMAGE_MODELS[model]['sizes'] for model in models):
-            raise ValueError('Unsupported size for selected image model')
+            raise ValueError('Unsupported size for selected image model. Choose server_default. / 该模型不支持此尺寸，请选 server_default。')
 
 
 def build_image_request(model, prompt, size='server_default', mode='async', negative_prompt='', seed=-1, extra=None):
-    validate_image_parameters({'model': model, 'prompt': prompt, 'size': size, 'negative_prompt': negative_prompt})
+    validate_image_parameters({'model': model, 'prompt': prompt, 'size': size, 'negative_prompt': negative_prompt,
+                               'seed': seed})
     if mode not in ('async', 'sync'):
         raise ValueError('mode must be sync or async')
+    if IMAGE_MODELS[model].get('prompt_only'):
+        if mode != 'sync' or (extra is not None and extra != {}):
+            raise ValueError('H3-Image-Biren uses synchronous text-to-image with model and prompt only. '
+                             '/ H3-Image-Biren 仅支持同步文生图，请只提供模型和提示词。')
+        return {'model': model, 'prompt': prompt}
     payload = {'model': model, 'prompt': prompt, 'n': 1}
     if mode == 'async':
         payload['type'] = 'image'
     else:
         payload['response_format'] = 'url'
-        if seed != -1:
-            raise ValueError('seed is only supported by async image generation')
     if size != 'server_default':
         payload['size'] = size
-    if negative_prompt:
-        payload['negative_prompt'] = negative_prompt
-    _seed(payload, seed)
+    if seed >= 0:
+        payload['seed'] = seed
     if extra is not None and isinstance(extra, dict) and 'response_format' in extra:
         if mode != 'sync' or extra['response_format'] not in ('url', 'b64_json'):
             raise ValueError('response_format must be url or b64_json and is sync-only')
@@ -186,8 +223,7 @@ def build_video_request(model, prompt, images=(), videos=(), audios=(), first_fr
             raise ValueError('First/last frames cannot be mixed with reference media')
         if not images and not videos:
             raise ValueError('Ref2VA requires a reference image or video; audio alone is unsupported')
-        if len(images) > 9 or len(videos) > 3 or len(audios) > 3:
-            raise ValueError('Reference media count exceeds model limits')
+        validate_reference_counts(len(images), len(videos), len(audios))
         groups = [('image', images, 'reference_image'), ('video', videos, 'reference_video'), ('audio', audios, 'reference_audio')]
     else:
         if images or videos or audios:

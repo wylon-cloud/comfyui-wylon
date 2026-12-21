@@ -3,7 +3,7 @@
 <h1>ComfyUI-Wylon</h1>
 <p><strong>将 Wylon 图像与视频生成接入你的 ComfyUI 工作流。</strong></p>
 
-[![版本](https://img.shields.io/badge/version-0.3.2-blue)](CHANGELOG.zh-CN.md)
+[![版本](https://img.shields.io/badge/version-0.3.3-blue)](CHANGELOG.zh-CN.md)
 [![MIT 许可证](https://img.shields.io/github/license/wylon-cloud/comfyui-wylon)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![ComfyUI](https://img.shields.io/badge/ComfyUI-0.44.0-222222)](https://github.com/Comfy-Org/ComfyUI/tree/v0.44.0)
@@ -16,9 +16,9 @@
 
 </div>
 
-通过 [Wylon API](https://wylon.cn)，在 ComfyUI 原生节点中使用 Qwen 生成图像、使用 MiniMax H3 生成视频。结果可继续接入其他节点，视频保留音轨，视频等待中断后可获取已受理任务的结果。**无需下载本地模型权重。**
+通过 [Wylon API](https://wylon.cn)，在 ComfyUI 原生节点中使用 Qwen 或 MiniMax H3-Image-Biren 生成图像、使用 MiniMax H3 生成视频。结果可继续接入其他节点，视频保留音轨，视频等待中断后可获取已受理任务的结果。**无需下载本地模型权重。**
 
-- 🖼️ **图像生成：** 支持 Qwen-Image-2512 与 Qwen-Image-2.1，按模型提供尺寸预设。
+- 🖼️ **图像生成：** 使用 Qwen-Image-2.1 选择尺寸和种子，或用 MiniMax H3-Image-Biren 直接输入提示词生成图片。
 - 🎬 **视频生成：** 通过 H3 与 Ref2VA 支持文生视频、首尾帧，以及图片、视频、音频参考。
 - 🔌 **原生媒体：** 输出 `IMAGE`、`VIDEO`，接收原生 `IMAGE`/`AUDIO` 参考，同时返回任务 ID 与本地文件路径。
 - 🔄 **任务恢复：** 任务面板与两个获取已有任务结果节点可查询已有任务，无需重新提交生成。
@@ -77,7 +77,7 @@ git clone https://github.com/wylon-cloud/comfyui-wylon.git .\ComfyUI\custom_node
 2. 解压，将 `comfyui-wylon-main` 重命名为 `ComfyUI-Wylon`，直接放入 `ComfyUI/custom_nodes/`。最终路径应为 `ComfyUI/custom_nodes/ComfyUI-Wylon/__init__.py`。
 3. 根据安装方式执行上方依赖命令，然后**重启 ComfyUI 并刷新浏览器页面**。
 
-本地构建的 `ComfyUI-Wylon-0.3.2.zip` 已包含正确命名的插件目录。在源码检出目录执行 `npm run package`（开发工具链）或使用选定 Python 执行 `python scripts/package.py`，可构建该运行时包与独立的 `Wylon-ComfyTV-Workflows-0.3.2.zip`；构建与检查步骤见[贡献指南](CONTRIBUTING.zh-CN.md)。
+本地构建的 `ComfyUI-Wylon-0.3.3.zip` 已包含正确命名的插件目录。在源码检出目录执行 `npm run package`（开发工具链）或使用选定 Python 执行 `python scripts/package.py`，可构建该运行时包与独立的 `Wylon-ComfyTV-Workflows-0.3.3.zip`；构建与检查步骤见[贡献指南](CONTRIBUTING.zh-CN.md)。
 
 ## 🔑 配置 API Key
 
@@ -102,7 +102,7 @@ $env:WYLON_API_KEY = '你的 Key'
 ## 🚀 首次生成
 
 1. 在 ComfyUI 中加载 [Qwen-Image-2.1 示例](example_workflows/wylon-qwen-2-1.json)，或从 **Wylon** 节点分类添加 **Wylon Generate Image**。
-2. 选择 Qwen 模型并填写提示词；图像生成固定为同步请求。尺寸使用 `server_default` 或所选模型支持的预设。
+2. 填写提示词。默认模型 Qwen-Image-2.1 可选择预设尺寸和种子；切换至 MiniMax H3-Image-Biren 时，这两项恢复为服务端默认值。
 3. 将 `IMAGE` 接入原生 **Preview Image** 或 **Save Image**，然后运行队列。
 4. 文生视频可加载 [H3 示例](example_workflows/wylon-h3-text.json)，使用固定的 `MiniMaxAI/MiniMax-H3` 模型，将 `VIDEO` 接入原生 **Save Video**。
 
@@ -116,8 +116,8 @@ $env:WYLON_API_KEY = '你的 Key'
 
 | 工作流 | 适用场景 |
 | --- | --- |
-| [Qwen-Image-2512](example_workflows/wylon-qwen-2512.json) | 使用 Qwen-Image-2512 文生图 |
 | [Qwen-Image-2.1](example_workflows/wylon-qwen-2-1.json) | 使用 Qwen-Image-2.1 文生图 |
+| [MiniMax H3-Image-Biren](example_workflows/wylon-h3-image.json) | 使用 MiniMax H3-Image-Biren 文生图 |
 | [H3 文生视频](example_workflows/wylon-h3-text.json) | 通过文字提示词生成视频 |
 | [H3 首尾帧](example_workflows/wylon-h3-first-last.json) | 通过专用首尾帧端口引导视频 |
 | [Ref2VA 多模态参考](example_workflows/wylon-ref2va.json) | 图片、视频和音频参考；须提供图片或视频，并断开未使用的加载节点 |
@@ -128,10 +128,10 @@ $env:WYLON_API_KEY = '你的 Key'
 
 | 模型 | 本集成支持的生成方式 | 输入与限制 |
 | --- | --- | --- |
-| `Qwen/Qwen-Image-2512` | 文生图 | 提示词与模型专属尺寸；每次请求一张图 |
-| `Qwen/Qwen-Image-2.1` | 文生图 | 提示词与模型专属尺寸；每次请求一张图 |
+| `Qwen/Qwen-Image-2.1` | 文生图（默认） | 提示词、七档尺寸或 `server_default`、可选种子 |
+| `MiniMaxAI/MiniMax-H3-Image-Biren` | 文生图 | 仅发送模型和提示词 |
 | `MiniMaxAI/MiniMax-H3` | 文生视频、首尾帧视频 | 可选原生 `first_frame` / `last_frame`，每个端口一张图 |
-| `MiniMaxAI/MiniMax-H3-Ref2VA` | 图片、视频、音频参考视频生成 | 最多 **9 张图、3 个视频 URL、3 段音频**；至少提供一张图或一个视频 |
+| `MiniMaxAI/MiniMax-H3-Ref2VA` | 图片、视频、音频参考视频生成 | **合计最多 12 个素材**：最多 9 张图、3 个视频 URL、3 段音频；至少提供一张图或一个视频 |
 
 视频输出为 **768p、5–15 整数秒**。Ref2VA 不接受专用首尾帧角色，也不支持仅音频参考。参考视频须为 **Wylon 可访问的公网 HTTPS URL**，在 **Wylon 参考视频链接**节点的 `urls` 控件中每行填写一个，再连接 Ref2VA 的 `reference_videos` 端口。不支持本地路径、Base64 视频、localhost/局域网 URL 或自动上传。
 
@@ -148,9 +148,15 @@ $env:WYLON_API_KEY = '你的 Key'
 
 两个视频节点分别固定模型且仅显示各自支持的输入：H3 用于文字/首尾帧，Ref2VA 用于参考素材，均不提供模型选择器。生成/获取结果节点保留 `task_id` 和 `file_path` 输出；图像生成的 `task_id` 始终为空以保持兼容，不具备按任务 ID 恢复的能力。原生 `VIDEO` 保留下载 MP4 的音轨。
 
-图像尺寸、参考媒体时长/大小限制及原生视频组件连接方式见[模型与媒体](docs/USAGE.zh-CN.md#模型与媒体)。服务端能力请参阅 Wylon 的[图像生成文档](https://portal.wylon.cn/zh/docs-generation-images.html)与[视频生成文档](https://portal.wylon.cn/zh/docs-generation-videos.html)。
+图像尺寸、参考媒体时长/大小限制及原生视频组件连接方式见[模型与媒体](docs/USAGE.zh-CN.md#模型与媒体)。服务端能力请参阅 Wylon 的[图像生成文档](https://wylon.cn/zh/api/image-generations)与[视频生成文档](https://portal.wylon.cn/zh/docs-generation-videos.html)。
 
-视频请求会在 API 支持范围内转发非负 `seed`；`-1` 表示省略。种子效果由模型支持决定，固定值不保证相同输出。`control_after_generate` 只调整下次运行的本地视频种子，不是 API 参数。图像生成没有模式、种子及种子策略控件。
+Qwen-Image-2.1 和两个视频模型均可指定 `seed`。`-1` 表示省略，`0` 是有效种子。固定种子不保证结果完全一致。仅视频提供 `control_after_generate`，它只调整下次运行的本地种子，不发送给 Wylon。
+
+**旧工作流：** 插件不会自动换用其他模型。已有的异步任务仍可凭 ID 查询。
+
+- 旧版 H3 生图模型 ID 若不含 `-Biren` 后缀，请手动选择 **MiniMax H3-Image-Biren** 并保存工作流。
+- Qwen-Image-2512 已下线。请在运行前重新选择模型和尺寸。
+- 旧图若使用了图片负向提示词，请先在原版本中清空或断开该输入，保存副本后再打开。
 
 ## 🔄 恢复与故障排查
 

@@ -6,10 +6,21 @@ from pathlib import Path
 import numpy as np
 import torch
 from PIL import Image, ImageOps
+from .contracts import AUDIO_LIMIT, IMAGE_LIMIT, REQUEST_LIMIT, REQUEST_LIMIT_ERROR
 
-IMAGE_LIMIT = 30 * 1024 * 1024
 IMAGE_RESULT_LIMIT = 64 * 1024 * 1024
-AUDIO_LIMIT = 15 * 1024 * 1024
+
+
+class InlineMediaBudget:
+    """Stop before Base64 allocation; the transport checks the complete JSON."""
+    def __init__(self):
+        self.remaining = REQUEST_LIMIT
+
+    def encode(self, prefix, encoded):
+        self.remaining -= len(prefix) + 4 * ((encoded.tell() + 2) // 3)
+        if self.remaining < 0:
+            raise ValueError(REQUEST_LIMIT_ERROR)
+        return prefix + base64.b64encode(encoded.getbuffer()).decode('ascii')
 
 
 def _image_dimensions(width, height):
@@ -26,10 +37,11 @@ def image_batch_count(tensor, max_images=9) -> int:
     return tensor.shape[0]
 
 
-def tensor_to_data_urls(tensor, max_images=9) -> list[str]:
+def tensor_to_data_urls(tensor, max_images=9, *, budget=None) -> list[str]:
     image_batch_count(tensor, max_images)
     if not tensor.is_floating_point():
         raise ValueError('IMAGE must contain finite floating point samples')
+    budget = budget or InlineMediaBudget()
     urls = []
     for item in tensor:
         if not torch.isfinite(item).all():
@@ -39,8 +51,8 @@ def tensor_to_data_urls(tensor, max_images=9) -> list[str]:
         encoded = io.BytesIO()
         image.save(encoded, format='PNG')
         if encoded.tell() > IMAGE_LIMIT:
-            raise ValueError('Encoded image exceeds 30MB')
-        urls.append('data:image/png;base64,' + base64.b64encode(encoded.getvalue()).decode('ascii'))
+            raise ValueError('Encoded image exceeds 30 MB / 编码后图片超过 30 MB')
+        urls.append(budget.encode('data:image/png;base64,', encoded))
     return urls
 
 
@@ -59,7 +71,7 @@ def _audio_parts(audio):
     if not 2 <= duration <= 15:
         raise ValueError('Each reference audio clip must last 2..15 seconds')
     if waveform.numel() * 2 + 44 > AUDIO_LIMIT or waveform.shape[1] * 2 * sample_rate > 0xFFFFFFFF or waveform.shape[1] * 2 > 0xFFFF:
-        raise ValueError('Encoded WAV exceeds the 15MB audio limit')
+        raise ValueError('Encoded WAV exceeds the 15 MB audio limit / WAV 音频超过 15 MB')
     return waveform, sample_rate
 
 
@@ -68,7 +80,7 @@ def audio_duration(audio: dict) -> float:
     return waveform.shape[-1] / sample_rate
 
 
-def audio_to_data_url(audio: dict) -> str:
+def audio_to_data_url(audio: dict, *, budget=None) -> str:
     waveform, sample_rate = _audio_parts(audio)
     if not torch.isfinite(waveform).all():
         raise ValueError('AUDIO samples must be finite floating point values')
@@ -81,8 +93,8 @@ def audio_to_data_url(audio: dict) -> str:
         output.setframerate(sample_rate)
         output.writeframes(pcm)
     if encoded.tell() > AUDIO_LIMIT:
-        raise ValueError('Encoded WAV exceeds 15MB')
-    return 'data:audio/wav;base64,' + base64.b64encode(encoded.getvalue()).decode('ascii')
+        raise ValueError('Encoded WAV exceeds 15 MB / WAV 音频超过 15 MB')
+    return (budget or InlineMediaBudget()).encode('data:audio/wav;base64,', encoded)
 
 
 def load_image(path) -> torch.Tensor:

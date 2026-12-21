@@ -5,7 +5,7 @@
     "inputs": {
       "model": {
         "name": "模型",
-        "tooltip": "选择 Wylon 模型；API 模型 ID 不变。"
+        "tooltip": "Qwen-Image-2.1 支持自选尺寸、种子；切换到 H3-Image-Biren 将使用服务端默认值。"
       },
       "prompt": {
         "name": "提示词",
@@ -13,11 +13,11 @@
       },
       "size": {
         "name": "图片尺寸",
-        "tooltip": "尺寸预设随模型变化；server_default 表示不发送尺寸。"
+        "tooltip": "Qwen-Image-2.1 可选七档尺寸；server_default 不发送尺寸。"
       },
-      "negative_prompt": {
-        "name": "负面提示词",
-        "tooltip": "可选负面提示词，是否生效取决于模型。"
+      "seed": {
+        "name": "种子",
+        "tooltip": "Qwen-Image-2.1：-1 不发送种子；0 至 4294967295 原样发送。"
       }
     },
     "outputs": {
@@ -93,7 +93,7 @@
   },
   "WylonRef2VAVideo": {
     "display_name": "Wylon Ref2VA 视频（参考素材）",
-    "description": "使用固定 MiniMaxAI/MiniMax-H3-Ref2VA 提交任务并等待结果。连接参考图片、专用参考视频链接或参考音频；音频须搭配图片或视频。",
+    "description": "使用 MiniMaxAI/MiniMax-H3-Ref2VA 生成视频。参考图片、视频链接和音频合计最多 12 个，至少提供一张图片或一段视频。",
     "inputs": {
       "prompt": {
         "name": "提示词",

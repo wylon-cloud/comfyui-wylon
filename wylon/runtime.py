@@ -16,7 +16,7 @@ from comfy_api.latest import InputImpl, io, ui
 
 from .client import WylonClient, WylonError
 from .credentials import get_store
-from .contracts import IMAGE_MODELS, VIDEO_MODELS
+from .contracts import IMAGE_TASK_MODELS, VIDEO_MODELS
 from .journal import Journal, STATUSES
 from .media import IMAGE_RESULT_LIMIT, load_image
 
@@ -84,7 +84,7 @@ async def execute_media(cls, kind: str, payload: dict | None = None, *, mode: st
         nonlocal model, terminal_state
         remote_model = task.get('model')
         if remote_model is not None and remote_model != '':
-            if not isinstance(remote_model, str) or remote_model not in (IMAGE_MODELS if kind == 'image' else VIDEO_MODELS):
+            if not isinstance(remote_model, str) or remote_model not in (IMAGE_TASK_MODELS if kind == 'image' else VIDEO_MODELS):
                 raise ValueError('Invalid remote model for task kind / 远程任务模型无效')
         state = 'expired' if task.get('file_status') == 'expired' else task.get('status', 'unknown')
         if not isinstance(state, str) or state not in STATUSES:
@@ -191,9 +191,11 @@ async def execute_media(cls, kind: str, payload: dict | None = None, *, mode: st
                 pass
         if isinstance(exc, asyncio.CancelledError):
             raise
-        # Include recoverable ID even for host interrupts, download or codec errors.
+        # A terminal task ID is useful for diagnosis, not recovery.
         if known_id:
-            message = f'[task_id={known_id}; use the matching Wylon Get Image Task Result or Wylon Get Video Task Result node / 使用对应的获取任务结果节点] {exc}'
+            hint = '' if terminal_state else '; use this ID in the matching Wylon result node / 凭此 ID 在对应的获取任务结果节点查询'
+            detail = exc.message if isinstance(exc, WylonError) else str(exc)
+            message = f'[task_id={known_id}{hint}] {detail}'
             safe = WylonError(message, api_key=active_key)
             raise RuntimeError(str(safe)) from None
         if active_key and active_key in str(exc):

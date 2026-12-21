@@ -15,7 +15,7 @@
   "copy": "Copy task ID",
   "copied": "Task ID copied. Paste this video or historical asynchronous image task ID into the matching Wylon Get Task Result node to query the existing task.",
   "copyFailed": "Copy unavailable. Select and copy the task ID below.",
-  "resume": "Retrieve existing results with a historical asynchronous image task ID or a video task ID in the matching Wylon Get Task Result node. Image generation is synchronous and returns no task ID; video generation submits and waits. Only video has a seed and a local next-run seed policy. Queueing a Generate node sends a new generation request and may incur charges.",
+  "resume": "Retrieve existing results with a historical asynchronous image task ID or a video task ID in the matching Wylon Get Task Result node. Image generation is synchronous and returns no task ID; video generation submits and waits. Queueing a Generate node sends a new generation request and may incur charges.",
   "status": {
     "submitting": "Submitting",
     "queued": "Queued",
@@ -63,5 +63,9 @@
   "connectionFailed": "Connection could not be verified. Check your key and Wylon availability; configured does not mean verified.",
   "keyVerified": "API key applied. Connection verified.",
   "moreAvailable": "Showing the first page. More records are available through the paginated API.",
-  "workflowRejected": "Wylon workflow could not be loaded"
+  "workflowRejected": "Wylon workflow could not be loaded",
+  "retiredModel": "Retired · reselect",
+  "reselectModel": "Reselect model",
+  "qwenSize": "Size (Qwen only)",
+  "qwenSeed": "Seed (Qwen only)"
 }
